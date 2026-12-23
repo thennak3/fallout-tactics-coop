@@ -216,10 +216,10 @@ bool InvString(uint8_t* world, uint16_t actor, char* out, size_t size) {
         uint8_t* head = *reinterpret_cast<uint8_t**>(inv + kInventoryList);
         size_t len = 0;
         int n = 0;
-        for (uint8_t* node = *reinterpret_cast<uint8_t**>(head); node && node != head && n < 200;
+        for (uint8_t* node = *reinterpret_cast<uint8_t**>(head); node && node != head && n < kMaxStacks;
              node = *reinterpret_cast<uint8_t**>(node), n++) {
             uint16_t item = *reinterpret_cast<uint16_t*>(node + 10);
-            if (item == 0 || len + 16 >= size) continue;
+            if (item == 0 || len + 20 >= size) continue;
             uint8_t* e = EntityById(world, item);
             len += sprintf_s(out + len, size - len, "%s%u:%d", len ? "," : "", item,
                              e ? *reinterpret_cast<int*>(e + kItemCount) : -1);
@@ -233,7 +233,7 @@ bool InvString(uint8_t* world, uint16_t actor, char* out, size_t size) {
 }
 
 uint16_t FirstItem(uint8_t* world, uint16_t actor) {
-    char s[2048];
+    char s[kInvText];
     if (!InvString(world, actor, s, sizeof(s)) || s[0] == '-') return 0;
     return static_cast<uint16_t>(atoi(s));
 }
@@ -328,7 +328,7 @@ void SnapshotAll(uint8_t* world, int frame) {
         float* p = EntityPos(world, static_cast<uint16_t>(i));
         Log("SNAP s=%ld f=%d id=%d pos=(%.3f,%.3f,%.3f) hp=%d", g_snap_tag, frame, i, p[0], p[1], p[2],
             ActorHp(world, static_cast<uint16_t>(i)));
-        char inv[2048], eq[64];
+        char inv[kInvText], eq[64];
         EquipString(world, static_cast<uint16_t>(i), eq, sizeof(eq));
         if (InvString(world, static_cast<uint16_t>(i), inv, sizeof(inv)))
             Log("INV s=%ld f=%d id=%d items=%s|eq=%s", g_snap_tag, frame, i, inv, eq);
@@ -577,7 +577,7 @@ uint16_t MoveItem(uint8_t* world, uint16_t from, uint16_t to, uint16_t item, int
 }
 
 void LogInv(uint8_t* world, const char* tag, uint16_t actor) {
-    char s[2048];
+    char s[kInvText];
     InvString(world, actor, s, sizeof(s));
     Log("bot: INV %s id=%u items=%s", tag, actor, s);
 }
@@ -594,7 +594,7 @@ void ItemName(uint8_t* world, uint16_t item, char* out, size_t size) {
 
 // An inventory as (item, count) pairs, from InvString.
 int InvItems(uint8_t* world, uint16_t owner, uint16_t* items, int* counts, int max) {
-    char s[2048];
+    char s[kInvText];
     if (!InvString(world, owner, s, sizeof(s)) || s[0] == '-') return 0;
     int n = 0;
     for (char* p = s; *p && n < max;) {
@@ -613,9 +613,9 @@ bool IsCaps(uint8_t* world, uint16_t item) {  // money: "sprites/items/Money/Rin
 }
 
 int CapsOf(uint8_t* world, uint16_t owner, uint16_t* stack) {
-    uint16_t items[200];
-    int counts[200];
-    int n = InvItems(world, owner, items, counts, 200), total = 0;
+    uint16_t items[kMaxStacks];
+    int counts[kMaxStacks];
+    int n = InvItems(world, owner, items, counts, kMaxStacks), total = 0;
     for (int i = 0; i < n; i++)
         if (IsCaps(world, items[i])) {
             total += counts[i];
@@ -676,15 +676,15 @@ void BotDealOffer(uint8_t* world) {
     uint16_t buyer = *reinterpret_cast<uint16_t*>(0x8bc21a), merchant = *reinterpret_cast<uint16_t*>(0x8bc20a);
     uint16_t ob = OfferOf(world, buyer), om = OfferOf(world, merchant);
     Log("bot: barter pair: buyer %u (offer inventory %u), merchant %u (offer inventory %u)", buyer, ob, merchant, om);
-    uint16_t items[200];
-    int counts[200];
-    int n = InvItems(world, merchant, items, counts, 200);
+    uint16_t items[kMaxStacks];
+    int counts[kMaxStacks];
+    int n = InvItems(world, merchant, items, counts, kMaxStacks);
     // The cheapest item that is not money, preferring a kind the buyer does not carry: it cannot merge into one of the
     // buyer's stacks, so the merchant's entity itself (made when the barter screen opened, on this copy only) ends up
     // in the buyer's inventory, and the delta must create it on the other copies.
-    uint16_t own[200];
-    int own_counts[200];
-    int nown = InvItems(world, buyer, own, own_counts, 200);
+    uint16_t own[kMaxStacks];
+    int own_counts[kMaxStacks];
+    int nown = InvItems(world, buyer, own, own_counts, kMaxStacks);
     uint16_t buy = 0;
     int cheapest = 0x7fffffff;
     bool buy_new = false;
@@ -709,7 +709,7 @@ void BotDealOffer(uint8_t* world) {
     g_bot_caps_before = CapsOf(world, buyer, &caps);
     char names[2048] = "";
     size_t len = 0;
-    int nb = InvItems(world, buyer, items, counts, 200);
+    int nb = InvItems(world, buyer, items, counts, kMaxStacks);
     for (int i = 0; i < nb && len + 80 < sizeof(names); i++) {
         char nm[64];
         ItemName(world, items[i], nm, sizeof(nm));
@@ -1184,10 +1184,11 @@ void BotWorldMapStartMission(uint8_t* campaign_window) {
     uint8_t* begin = *reinterpret_cast<uint8_t**>(campaign + 0x1cd);
     uint8_t* end = *reinterpret_cast<uint8_t**>(campaign + 0x1d1);
     for (uint8_t* loc = begin; loc && loc < end; loc += 0x2f) {
-        if (*reinterpret_cast<int*>(loc + 0x24) == 0) continue;
+        if (!g_test.go_to[0] && *reinterpret_cast<int*>(loc + 0x24) == 0) continue;
         char map[128] = "";
         const wchar_t* w = *reinterpret_cast<wchar_t**>(loc + 0x20);
         if (w) WideCharToMultiByte(CP_ACP, 0, w, -1, map, sizeof(map), nullptr, nullptr);
+        if (g_test.go_to[0] && !strstr(map, g_test.go_to)) continue;  // --goto: this one, even if not available yet
         int mode = 3;
         void** id = reinterpret_cast<void**>(loc + 0x1c);
         if (!reinterpret_cast<char(__thiscall*)(void*, void**)>(kMissionDone)(campaign, id)) {
@@ -1547,9 +1548,9 @@ void BotLootTake(uint8_t* w) {
     extern uint16_t g_my_use_actor;  // the character that searched it (netlog.cpp), the one taking here
     uint32_t actor = g_my_use_actor ? FullId(world, g_my_use_actor) : 0;
     uint16_t container = *reinterpret_cast<uint16_t*>(w + 0x102);
-    uint16_t items[200];
-    int counts[200];
-    int k = InvItems(world, container, items, counts, 200);
+    uint16_t items[kMaxStacks];
+    int counts[kMaxStacks];
+    int k = InvItems(world, container, items, counts, kMaxStacks);
     if (!actor || k == 0) {
         Log("bot: CHAOS loot screen of %u: %s", container, actor ? "empty" : "no character selected");
         return;
