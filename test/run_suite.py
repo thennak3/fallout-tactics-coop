@@ -42,6 +42,8 @@ SUITE = [
      ["trade2_host", "--timeout", "360"], "PASS"),
     ("trade_host with a late campaign's quartermaster stock, every kind of item there is (issue 3)",
      ["trade_host", "--late-stock", "350"], "PASS"),
+    ("trade2_host with it: a stack leaves and joins a list of over 300 (cut at 200 up to 0.12.0)",
+     ["trade2_host", "--late-stock", "350"], "PASS"),
     ("trade_host with the old held shop (--shop-pause)", ["trade_host", "--shop-pause"], "PASS"),
     ("savemenu (bunker: the host sits in the game menu and its save screen, then quick-saves; the joiner keeps playing)",
      ["savemenu", "--save", "user/save/bunker.sav", "--timeout", "120"], "PASS"),

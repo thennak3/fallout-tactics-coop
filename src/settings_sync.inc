@@ -158,26 +158,36 @@ int StockText(char* out, int cap) {
     return n;
 }
 
-void SendStock() {
+uint8_t g_stock_wire[session::kStockMaxWire];  // host: the list on its way out
+int g_stock_chunks = 0, g_stock_next = 0;
+
+void SendStockPart(int frame) {  // host, at most once a frame
+    static int last = -1;
+    if (g_stock_next >= g_stock_chunks || frame == last) return;
+    last = frame;
+    static uint8_t recs[session::kStockPerFrame][27];
+    int n = 0;
+    for (; n < session::kStockPerFrame && g_stock_next < g_stock_chunks; n++) {
+        CoopRecord(recs[n], kStockSync, 0);
+        session::StockRecord(g_stock_wire, g_stock_next++, g_stock_chunks, recs[n] + 4);
+    }
+    SendCoopRecords(recs, n);
+}
+
+void SendStock() {  // the parts go out from SettingsFrame; a list still on its way starts over
     static char text[session::kStockMaxText + 1];
     int n = StockText(text, sizeof(text));
     if (n < 0) {
         Log("co-op: the quartermaster stock list is too long to send (more than %d bytes)", session::kStockMaxText);
         return;
     }
-    static uint8_t wire[session::kStockMaxWire];
-    int chunks = session::PackStock(text, n, wire, Compress);
-    if (!chunks) {
+    g_stock_next = 0;
+    g_stock_chunks = session::PackStock(text, n, g_stock_wire, Compress);
+    if (!g_stock_chunks) {
         Log("co-op: the quartermaster stock list (%d bytes) doesn't pack into %d bytes: not sent", n, session::kStockMaxWire);
         return;
     }
-    static uint8_t recs[session::kStockMaxChunks][27];
-    for (int i = 0; i < chunks; i++) {
-        CoopRecord(recs[i], kStockSync, 0);
-        session::StockRecord(wire, i, chunks, recs[i] + 4);
-    }
-    Log("co-op: quartermaster stock sent to every copy: %d bytes of text in %d records", n, chunks);
-    SendCoopRecords(recs, chunks);
+    Log("co-op: quartermaster stock goes to every copy: %d bytes of text in %d records", n, g_stock_chunks);
 }
 
 void StockAtFrame(const uint8_t* r) {  // CoopCommandAtFrame, every copy, the same frame
@@ -219,6 +229,7 @@ void SettingsFrame(uint8_t* world) {  // FrameTickHook, before the world step
             session = g_sessions_started;
             if (!g_settings_pending || !SameSettings(mine, g_settings_sent)) SendSettings(mine);
         }
+        SendStockPart(*reinterpret_cast<int*>(world + kWorldFrame));
         if (g_have_settings) WriteSettings(world, g_settings);  // a change of its own acts with its record, as everyone's
         return;
     }

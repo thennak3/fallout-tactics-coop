@@ -79,8 +79,8 @@ uint16_t g_private_npc = 0;  // whom this copy's player is talking to
 // +0xf8a, where a fifth table would start, is not theirs: it differed between copies after a level-up (a pointer's
 // low byte, by its look), so the region ends before it.
 const int kActorAttr = 0x2a7, kActorAttrLen = 4 * 0x339 - 1;
-struct ActorSnap { uint16_t id; int hp; float pos[3]; char inv[2048]; uint8_t attr[kActorAttrLen]; };
-const int kMaxActorSnaps = 256;
+struct ActorSnap { uint16_t id; int hp; float pos[3]; char* inv; uint8_t attr[kActorAttrLen]; };
+const int kMaxActorSnaps = 1024;
 ActorSnap g_snap_actors[kMaxActorSnaps];
 
 int g_snap_nactors = 0;
@@ -187,7 +187,7 @@ int g_snap_nvars[2] = {-1, -1};
 
 uint32_t HashInventories(uint8_t* world) {
     uint32_t h = 2166136261u;
-    char s[2048];
+    char s[kInvText];
     for (int i = 1; i < EntityCount(world); i++) {
         if (!IsActor(world, i)) continue;
         int hp = ActorHp(world, static_cast<uint16_t>(i));
@@ -318,7 +318,10 @@ void TakePrivateSnapshot() {
         a.id = static_cast<uint16_t>(i);
         a.hp = ActorHp(world, a.id);
         memcpy(a.pos, EntityPos(world, a.id), sizeof(a.pos));
-        if (!InvString(world, a.id, a.inv, sizeof(a.inv))) a.inv[0] = 0;
+        char inv[kInvText];
+        if (!InvString(world, a.id, inv, sizeof(inv))) inv[0] = 0;
+        free(a.inv);
+        a.inv = _strdup(inv);
         memcpy(a.attr, EntityById(world, a.id) + kActorAttr, kActorAttrLen);
     }
     g_snap_taken = true;
@@ -731,9 +734,9 @@ int PrivateScreensDiff() {
             uint16_t sq_now[16];
             int nsq_now = GetSquad(world, sq_now, 16), nsq_before = g_snap_nsquad;
             const uint16_t* sq_before = g_snap_squad_ids;
-            static uint16_t a_items[200], b_items[200];
-            static int a_counts[200], b_counts[200];
-            char s[2048];
+            static uint16_t a_items[kMaxStacks], b_items[kMaxStacks];
+            static int a_counts[kMaxStacks], b_counts[kMaxStacks];
+            char s[kInvText];
             for (int i = 1; i < count; i++) {
                 if (!IsActor(world, i) || pending[i]) continue;
                 uint16_t id = static_cast<uint16_t>(i);
@@ -793,8 +796,8 @@ int PrivateScreensDiff() {
                 if (!InvString(world, id, s, sizeof(s))) continue;
                 if (before && strcmp(before->inv, s) == 0) continue;
                 int na = 0, nb = 0;
-                ParseInv(before ? before->inv : "", b_items, b_counts, &nb, 200);
-                ParseInv(s, a_items, a_counts, &na, 200);
+                ParseInv(before ? before->inv : "", b_items, b_counts, &nb, kMaxStacks);
+                ParseInv(s, a_items, a_counts, &na, kMaxStacks);
                 for (int k = 0; k < na; k++) {  // counts of stacks that are not new
                     bool fresh = !g_snap_slots[a_items[k]].used || g_snap_slots[a_items[k]].seq != now[a_items[k]].seq;
                     int was = -1;
@@ -953,9 +956,9 @@ struct DeltaReader {
 
 // Make a std::list {next, prev, EntityID} with sentinel `head` hold exactly `ids` (new nodes from the game's heap).
 int RewriteIdList(uint8_t* head, const uint16_t* slots, const uint16_t* seqs, int n) {
-    uint8_t* nodes[256];
+    uint8_t* nodes[kMaxStacks];
     int have = 0;
-    for (uint8_t* node = *reinterpret_cast<uint8_t**>(head); node && node != head && have < 256;
+    for (uint8_t* node = *reinterpret_cast<uint8_t**>(head); node && node != head && have < kMaxStacks;
          node = *reinterpret_cast<uint8_t**>(node))
         nodes[have++] = node;
     for (int i = have; i < n; i++) {  // append
@@ -1102,7 +1105,7 @@ void ApplyDeferred(uint8_t* world) {
 // The delta's destroys ('D'), checked when the bookkeeping is written again: an entity still in its slot then is
 // destroyed again and the bookkeeping waits one more frame (recruit: 5 of 12 entities the talker no longer had were
 // still in their slots on the other copies a frame after their destroy).
-uint16_t g_destroyed[512];
+uint16_t g_destroyed[4096];
 int g_ndestroyed = 0, g_destroy_rounds = 0;
 
 void ReapplyBookkeeping() {
@@ -1220,7 +1223,7 @@ int ApplyNewEntities(uint8_t* world, NewEntity* ne, int nn, int* made, int* kids
         return p && p != dummy;
     };
     int conflicts = 0;
-    static bool done[1024];
+    static bool done[4096];
     for (int k = 0; k < nn; k++) {
         done[k] = false;
         if (!used(ne[k].slot)) continue;
@@ -1292,7 +1295,7 @@ void ApplyDelta(const uint8_t* data, int len) {
     uint8_t* e = Entries(world);
     void* dummy = *reinterpret_cast<void**>(e);
     int created = 0, destroyed = 0, counts = 0, invs = 0, hps = 0, moved = 0, vars = 0, conflicts = 0, attrs = 0, frees = 0;
-    static uint16_t slots[256], seqs[256];
+    static uint16_t slots[kMaxStacks], seqs[kMaxStacks];
     int n = 0;
     for (uint8_t op = r.U8(); !r.bad && op != 'E'; op = r.U8()) {
         if (op == 'D') {
@@ -1311,13 +1314,13 @@ void ApplyDelta(const uint8_t* data, int len) {
                     Log("co-op: delta: destroy marked entity %u:%s", slot, diff[0] ? diff : " nothing in +0..+0x1ff");
                 }
                 destroyed++;
-                if (g_ndestroyed < 512) g_destroyed[g_ndestroyed++] = slot;
+                if (g_ndestroyed < 4096) g_destroyed[g_ndestroyed++] = slot;
             }
         } else if (op == 'C') {
             // All the new entities (consecutive 'C' ops, in the talker's creation order), created together.
-            static NewEntity ne[1024];
+            static NewEntity ne[4096];
             int nn = 0;
-            for (bool more = true; more && nn < 1024;) {
+            for (bool more = true; more && nn < 4096;) {
                 NewEntity& x = ne[nn];
                 x.slot = r.U16();
                 x.seq = static_cast<int16_t>(r.U16());
@@ -1442,7 +1445,7 @@ void ApplyDelta(const uint8_t* data, int len) {
             }
         } else if (op == 'I') {
             uint16_t owner = r.U16();
-            if (!ReadIdList(r, slots, seqs, &n, 256)) break;
+            if (!ReadIdList(r, slots, seqs, &n, kMaxStacks)) break;
             uint8_t* actor = owner < EntityCount(world) ? EntityById(world, owner) : nullptr;  // an Actor or a Container
             uintptr_t ovt = actor ? *reinterpret_cast<uintptr_t*>(actor) : 0;
             size_t field = ovt == kActorVtable ? kActorInventory : ovt == kContainerVtable ? kContainerInventory : 0;
@@ -1454,13 +1457,13 @@ void ApplyDelta(const uint8_t* data, int len) {
                 continue;
             }
             {  // what drifted: the list as it was here against the host's
-                char before[1024], after[1024];
+                char before[kInvText], after[kInvText];
                 InvString(world, owner, before, sizeof(before));
                 size_t len = 0;
                 after[0] = 0;
                 for (int k = 0; k < n && len + 16 < sizeof(after); k++)
                     len += sprintf_s(after + len, sizeof(after) - len, "%s%u", k ? "," : "", slots[k]);
-                char ids_before[1024];
+                char ids_before[kInvText];
                 size_t lb = 0;
                 ids_before[0] = 0;
                 for (const char* p = before; *p && lb + 8 < sizeof(ids_before);) {  // "id:count,id:count" -> "id,id"
@@ -1843,9 +1846,9 @@ void PruneDeadItems(uint8_t* world, uint16_t owner) {
     uint8_t* inv = EntityById(world, inv_id);
     if (*reinterpret_cast<uintptr_t*>(inv) != kInventoryVtable) return;
     uint8_t* head = *reinterpret_cast<uint8_t**>(inv + kInventoryList);
-    uint16_t slots[256], seqs[256];
+    uint16_t slots[kMaxStacks], seqs[kMaxStacks];
     int n = 0, dead = 0;
-    for (uint8_t* node = *reinterpret_cast<uint8_t**>(head); node && node != head && n < 256;
+    for (uint8_t* node = *reinterpret_cast<uint8_t**>(head); node && node != head && n < kMaxStacks;
          node = *reinterpret_cast<uint8_t**>(node)) {
         uint16_t seq = *reinterpret_cast<uint16_t*>(node + 8), slot = *reinterpret_cast<uint16_t*>(node + 10);
         uint16_t now = slot && slot < EntityCount(world) ? *reinterpret_cast<uint16_t*>(Entries(world) + slot * 8 + 6) : 0;
@@ -2236,14 +2239,14 @@ void BotChangeQuestVar(uint8_t* world) {
 int ShopDealDiff(DeltaWriter& w, uint8_t* world, const SlotState* now, int count) {
     g_shop_new_n = 0;
     uint16_t owners[2] = {SlotOf(g_shop.buyer), SlotOf(g_shop.merchant)};
-    static uint16_t a_items[2][200], b_items[2][200];
-    static int a_counts[2][200], b_counts[2][200];
+    static uint16_t a_items[2][kMaxStacks], b_items[2][kMaxStacks];
+    static int a_counts[2][kMaxStacks], b_counts[2][kMaxStacks];
     int na[2] = {}, nb[2] = {};
-    char s[2048];
+    char s[kInvText];
     for (int k = 0; k < 2; k++) {
         const ActorSnap* before = SnapOf(owners[k]);
-        ParseInv(before ? before->inv : "", b_items[k], b_counts[k], &nb[k], 200);
-        if (InvString(world, owners[k], s, sizeof(s))) ParseInv(s, a_items[k], a_counts[k], &na[k], 200);
+        ParseInv(before ? before->inv : "", b_items[k], b_counts[k], &nb[k], kMaxStacks);
+        if (InvString(world, owners[k], s, sizeof(s))) ParseInv(s, a_items[k], a_counts[k], &na[k], kMaxStacks);
     }
     int ops = 0;
     auto fresh = [&](uint16_t id) { return id < count && (!g_snap_slots[id].used || g_snap_slots[id].seq != now[id].seq); };

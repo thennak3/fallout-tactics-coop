@@ -135,13 +135,14 @@ def write_late_stock(folder, kinds):
         table = z.read("tables/campaign.txt").decode("latin1")
         loot = sorted(n for n in z.namelist() if n.lower().endswith(".ent")
                       and n.lower().startswith(("entities/weapons/", "entities/items/")))
+        rest = sorted(n for n in z.namelist() if n.lower().endswith(".ent") and n not in loot)
     stock = {}
     for mission, count, name in re.findall(r"^\{mission(\d\d);(-?\d+)\s*;([^}]+\.ent)\}", table, re.M):
         if int(mission) <= 12:
             old = stock.get(name.lower(), (name, 0))
             stock[name.lower()] = (old[0], max(0, old[1] + int(count)))
-    for name in loot:
-        stock.setdefault(name.lower(), (name, 3))
+    for name in loot + rest:  # rest: characters, doors...: more than any stock can hold (no shop with those)
+        stock.setdefault(name.lower(), (name, 1))  # one: bought, its stack leaves the shop; sold, it comes back
     with open(os.path.join(folder, "ftcoop_late_stock.txt"), "w", newline="\n") as f:
         f.writelines(f"{name}\t{count}\n" for name, count in list(stock.values())[:kinds])
 

@@ -78,7 +78,7 @@ uint32_t IdOfEntity(uint8_t* world, uint8_t* ent) { return FullId(world, *reinte
 
 void LogShopState(uint8_t* world, const char* when) {  // test mode
     if (!g_test.enabled || !world) return;
-    char inv[2048] = "?";
+    char inv[kInvText] = "?";
     InvString(world, SlotOf(g_shop.merchant), inv, sizeof(inv));
     Log("co-op: shop %s: merchant's inventory %s", when, inv);
     for (int i = 0; i < g_shop_new_n; i++) {
@@ -163,7 +163,7 @@ void LogCampaignStock(const char* when) {  // test mode: the campaign's stock li
     wchar_t** tb = *reinterpret_cast<wchar_t***>(campaign + 0x151);
     wchar_t** te = *reinterpret_cast<wchar_t***>(campaign + 0x155);
     int* cnt = *reinterpret_cast<int**>(campaign + 0x161);
-    static char line[8192];
+    static char line[256 * 1024];
     size_t n = 0;
     for (int i = 0; tb && tb + i < te && n + 200 < sizeof(line); i++) {
         char name[160] = "";
@@ -681,7 +681,7 @@ void RunDeferredNew(uint8_t* world) {
         int conflicts = ApplyNewEntities(world, &d.ne, 1, &made, &kids);
         // Its slot's old entity is gone now and this is a new one: off the list of destroys to repeat (destroying
         // "what is still there" destroyed this new stack: shoptalk, a garbage count on the joiner).
-        extern uint16_t g_destroyed[512];
+        extern uint16_t g_destroyed[4096];
         extern int g_ndestroyed;
         for (int k = 0; k < g_ndestroyed; k++)
             if (g_destroyed[k] == d.ne.slot) g_destroyed[k] = 0xffff;

@@ -68,7 +68,7 @@ uint32_t UsedHash(uint8_t* world) {
 
 uint32_t InvHash(uint8_t* world) {
     uint32_t h = 2166136261u;
-    char s[2048];
+    char s[kInvText];
     for (int i = 1; i < EntityCount(world); i++) {
         uintptr_t vt = *reinterpret_cast<uintptr_t*>(EntityById(world, static_cast<uint16_t>(i)));
         if (vt != kActorVtable && vt != kContainerVtable) continue;
@@ -335,11 +335,11 @@ void SendWorldFix(uint8_t* world, uint8_t kinds) {
         for (int i = 1; i < EntityCount(world); i++) {
             uintptr_t vt = *reinterpret_cast<uintptr_t*>(EntityById(world, static_cast<uint16_t>(i)));
             if (vt != kActorVtable && vt != kContainerVtable) continue;
-            uint16_t items[200];
-            int counts[200];
-            char s[2048];
+            uint16_t items[kMaxStacks];
+            int counts[kMaxStacks];
+            char s[kInvText];
             if (!InvString(world, static_cast<uint16_t>(i), s, sizeof(s))) continue;
-            int k = InvItems(world, static_cast<uint16_t>(i), items, counts, 200);
+            int k = InvItems(world, static_cast<uint16_t>(i), items, counts, kMaxStacks);
             for (int j = 0; j < k; j++) {
                 w.U8('N');
                 w.U16(items[j]);

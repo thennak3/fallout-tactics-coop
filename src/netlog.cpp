@@ -29,6 +29,12 @@
 #include "talk_locks.h"  // the host's say over who talks to an NPC (private_sync.inc)
 #include "drift_judge.h"  // the drift check's decisions (drift.inc)
 
+// Stacks in one inventory, as the mod reads, compares and rewrites them (a quartermaster's stock, a vehicle's trunk).
+// The game has 349 kinds of item, but some don't stack. Up to 0.12.0 it was 200: what came after was left out, and the
+// list written to the other copies was the cut one.
+const int kMaxStacks = 4096;
+const size_t kInvText = kMaxStacks * 18 + 32;  // InvString: "65535:-2147483648," each
+
 namespace {
 
 // Addresses for BOS.exe SHA-256 C5B91FE5...4E40 (GOG 1.27). Checked before anything is patched.

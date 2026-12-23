@@ -10,11 +10,11 @@
 namespace session {
 
 // The quartermasters' stock is text, "name<TAB>count<LF>...", and grows all campaign long: what each mission adds, and
-// every kind of thing the players sell. All the game's items, weapons and armour are 349 kinds, 15.4 KB. Up to 0.12.0
+// every kind of thing the players sell. The game has 349 items, weapons and pieces of armour (15 KB), and all its 1498
+// entity types together, characters and doors too, are 73 KB: the room here is for more than those. Up to 0.12.0
 // the text had to fit the records as it was (5100 bytes), and the sprintf_s that ran out of room ended the host's
-// process at the session's start (issue 3: saves made after Junction City). Now the text has room for several
-// times all there is, and goes out compressed.
-const int kStockMaxText = 64 * 1024;
+// process at the session's start (issue 3: saves made after Junction City). Now it goes out compressed.
+const int kStockMaxText = 512 * 1024;
 
 // Adds one line. False (and nothing written past `cap`): no room.
 inline bool AddStockLine(char* out, int cap, int* len, const char* name, int count) {
@@ -25,11 +25,13 @@ inline bool AddStockLine(char* out, int cap, int* len, const char* name, int cou
 }
 
 // On the wire: the text's length and the packed size (4 bytes each), then the packed bytes, in records' 23 bytes from
-// [4] on: the record's index and how many there are (12 bits each), then 20 bytes. All the game's 349 kinds pack into
-// 6.7 KB, 336 records; the game takes 1000 commands in one tick at most.
+// [4] on: the record's index and how many there are (12 bits each), then 20 bytes. The 349 kinds pack into about 350
+// records, all 1498 entity types into about 1830. The game takes 1000 commands in one tick at most, so a long list goes
+// out over several frames; it acts, whole, with its last record.
 const int kStockChunk = 20;
 const int kStockRecord = 3 + kStockChunk;
-const int kStockMaxChunks = 600;
+const int kStockMaxChunks = 4095;
+const int kStockPerFrame = 400;
 const int kStockHead = 8;
 const int kStockMaxWire = kStockMaxChunks * kStockChunk;
 

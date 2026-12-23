@@ -208,7 +208,7 @@ struct World {
         for (int k = 0; k < kKinds; k++) h = Fnv(h, stock[k]);
         return h;
     }
-    // `late` more kinds, with names as long as the game's: what a campaign has gathered by then (the game has 349)
+    // `late` more kinds, with names as long as the game's: what a campaign has gathered by then (the game has 349 items, 1498 entity types in all)
     int StockText(char* out, int cap, int late) const {
         static const char* const kFolders[] = {"weapons/Pistols", "weapons/Rifles", "items/ammo", "items/enhancers", "weapons/Explosives"};
         int n = 0;
@@ -331,7 +331,7 @@ public:
         if (!s.profile.empty()) linkProfile(s.profile, link_);
         judge_.skip_shop = !bugs.count("no_shop_skip");
         judge_.drop_before_fix = !bugs.count("no_drop_before_fix");
-        late_kinds_ = static_cast<int>((static_cast<uint32_t>(s.seed) * 2654435761u >> 16) % 361);
+        late_kinds_ = static_cast<int>((static_cast<uint32_t>(s.seed) * 2654435761u >> 16) % 1501);
         copies_.resize(n_);
         for (int m = 0; m < n_; m++) {
             copies_[m].w.Reset();
@@ -1122,7 +1122,7 @@ private:
             session::StockRecord(wire, i, chunks, c.payload);
             if (bugs_.count("one_byte_stock_count")) c.payload[2] = 0;
             c.id = ++next_id_;
-            schedule_[at_frame].push_back(c);
+            schedule_[at_frame + i / session::kStockPerFrame].push_back(c);
         }
     }
 
