@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import time
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The folder holding the test copies (test-install, test-install-2, ...): FTCOOP_TEST_ROOT, else three levels up.
@@ -109,6 +110,8 @@ SELECT_SOME = False  # --select-some: resync / transition: session 1 selects onl
 LEAVE_IN_SHOP = False  # --leave-in-shop: trade_join / talk_join: the joiner's game is killed 2 s into its shop or conversation
 RESYNC_IN_SHOP = False  # --resync-in-shop: trades: the host asks for a re-sync 3 s into its own shop
 EMPTY_STOCK = False  # --empty-stock: every joiner's quartermaster stock emptied at each session start
+LATE_STOCK = 0  # --late-stock N: every copy's quartermaster stock as late in the campaign, N kinds (issue 3)
+GOTO = ""  # --goto NAME: transition: the host enters this map from the world map (bunker04)
 SERIAL_SKEW = 0  # --serial-skew N: every joiner's entity serial counter N ahead at each session start
 GROW_TABLE = False  # --grow-table: talks: the talker's entity table grows while its conversation is open
 INV_CHAOS = False  # --inv-chaos: trades: the copy that doesn't trade gives and equips at random meanwhile
@@ -122,6 +125,25 @@ DROPIN_DELAY_S = 10  # dropin: start the joiner this long after the host, so the
 def sha(path):
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
+
+
+def write_late_stock(folder, kinds):
+    """The quartermaster stock of a campaign after Junction City (mission 12), from the test copy's own game data: the
+    items the missions so far add (tables/campaign.txt; an entry stays in the list with a count of 0 when a mission
+    takes the item off sale), then other items as loot the players sold."""
+    with zipfile.ZipFile(os.path.join(folder, "core", "entities_0.bos")) as z:
+        table = z.read("tables/campaign.txt").decode("latin1")
+        loot = sorted(n for n in z.namelist() if n.lower().endswith(".ent")
+                      and n.lower().startswith(("entities/weapons/", "entities/items/")))
+    stock = {}
+    for mission, count, name in re.findall(r"^\{mission(\d\d);(-?\d+)\s*;([^}]+\.ent)\}", table, re.M):
+        if int(mission) <= 12:
+            old = stock.get(name.lower(), (name, 0))
+            stock[name.lower()] = (old[0], max(0, old[1] + int(count)))
+    for name in loot:
+        stock.setdefault(name.lower(), (name, 3))
+    with open(os.path.join(folder, "ftcoop_late_stock.txt"), "w", newline="\n") as f:
+        f.writelines(f"{name}\t{count}\n" for name, count in list(stock.values())[:kinds])
 
 
 def write_ini(folder, mode, scenario, actor, timeout, share_squad, soak_frames, save=SAVE, fetch=True, follow=True,
@@ -158,6 +180,11 @@ def write_ini(folder, mode, scenario, actor, timeout, share_squad, soak_frames, 
             f.write("no_serial_sync=1\n")
         if RESYNC_IN_SHOP and mode == "host":
             f.write("resync_in_shop=1\n")
+        if LATE_STOCK:
+            f.write("late_stock=1\n")
+            write_late_stock(folder, LATE_STOCK)
+        if GOTO:
+            f.write(f"goto={GOTO}\n")
         if EMPTY_STOCK and mode == "join":
             f.write("empty_stock=1\n")
         if SERIAL_SKEW and mode == "join":
@@ -243,6 +270,10 @@ def main():
     ap.add_argument("--leave-in-shop", action="store_true", help="trade_join: kill the trading joiner's game 2 s into its shop")
     ap.add_argument("--resync-in-shop", action="store_true", help="trades: the host asks for a re-sync 3 s into its own shop")
     ap.add_argument("--empty-stock", action="store_true", help="joiners' quartermaster stock emptied at each session start")
+    ap.add_argument("--late-stock", type=int, default=0,
+                    help="every copy's quartermaster stock as late in the campaign: N kinds, what the missions up to "
+                         "Junction City add (about 80), then sold loot (350: everything there is)")
+    ap.add_argument("--goto", default="", help="transition: the map the host enters from the world map, by part of its name (bunker04)")
     ap.add_argument("--serial-skew", type=int, default=0, help="joiners' entity serial counters this far ahead at each session start")
     ap.add_argument("--grow-table", action="store_true", help="talks: the talker's entity table grows mid-conversation; no reload")
     ap.add_argument("--inv-chaos", action="store_true", help="trades: the other copy gives, equips and unequips at random meanwhile")
@@ -264,6 +295,9 @@ def main():
     LEAVE_IN_SHOP = args.leave_in_shop
     EMPTY_STOCK = args.empty_stock
     SERIAL_SKEW = args.serial_skew
+    global LATE_STOCK, GOTO
+    LATE_STOCK = args.late_stock
+    GOTO = args.goto
     HOST_IP = args.host_ip
     SHOP_NO_PAUSE = not args.shop_pause
     MENU_PAUSE = args.menu_pause

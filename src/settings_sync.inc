@@ -139,8 +139,8 @@ void SerialAtFrame(const uint8_t* r) {  // CoopCommandAtFrame, every copy, the s
 // is made from, on every copy (0x454330, HeadlessShopOpen). The copies' lists parted (the owner's night, 0.10.5: a
 // joiner made every one of the host's quartermaster shops with 0 items, its free list and inventories went their own
 // way from there, and on its screen the quartermaster had nothing to sell), so at the start of every session the
-// host sends its list and every copy puts it in at the same frame: "name<TAB>count<LF>..." in kStockSync records of
-// 20 bytes each (session_sync.h).
+// host sends its list and every copy puts it in at the same frame: compressed text in kStockSync records of 20 bytes
+// each (session_sync.h).
 void LogStockSummary(const char* when);  // shop_sync.inc
 
 int StockText(char* out, int cap) {
@@ -153,9 +153,7 @@ int StockText(char* out, int cap) {
     for (int i = 0; tb && tb + i < te; i++) {
         char name[260] = "";
         WideCharToMultiByte(CP_ACP, 0, tb[i] ? tb[i] : L"", -1, name, sizeof(name), nullptr, nullptr);
-        int w = sprintf_s(out + n, cap - n, "%s\t%d\n", name, cnt ? cnt[i] : 0);
-        if (w < 0 || n + w >= cap - 1) return -1;
-        n += w;
+        if (!session::AddStockLine(out, cap, &n, name, cnt ? cnt[i] : 0)) return -1;
     }
     return n;
 }
@@ -167,19 +165,24 @@ void SendStock() {
         Log("co-op: the quartermaster stock list is too long to send (more than %d bytes)", session::kStockMaxText);
         return;
     }
-    int chunks = session::StockChunks(n);
+    static uint8_t wire[session::kStockMaxWire];
+    int chunks = session::PackStock(text, n, wire, Compress);
+    if (!chunks) {
+        Log("co-op: the quartermaster stock list (%d bytes) doesn't pack into %d bytes: not sent", n, session::kStockMaxWire);
+        return;
+    }
     static uint8_t recs[session::kStockMaxChunks][27];
     for (int i = 0; i < chunks; i++) {
-        CoopRecord(recs[i], kStockSync, static_cast<uint8_t>(i));
-        recs[i][5] = static_cast<uint8_t>(chunks);
-        session::StockChunk(text, n, i, recs[i] + 7);
+        CoopRecord(recs[i], kStockSync, 0);
+        session::StockRecord(wire, i, chunks, recs[i] + 4);
     }
+    Log("co-op: quartermaster stock sent to every copy: %d bytes of text in %d records", n, chunks);
     SendCoopRecords(recs, chunks);
 }
 
 void StockAtFrame(const uint8_t* r) {  // CoopCommandAtFrame, every copy, the same frame
     static session::StockAssembler in;
-    if (!in.Feed(r[4], r[5], r + 7)) return;
+    if (!in.Feed(r + 4, Decompress)) return;
     static char mine[session::kStockMaxText + 1];
     if (StockText(mine, sizeof(mine)) >= 0 && strcmp(mine, in.text) == 0) {
         LogStockSummary("is the host's");

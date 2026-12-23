@@ -131,6 +131,8 @@ struct TestConfig {
     bool inv_chaos;    // trade scenarios: the copy that doesn't trade gives and equips at random meanwhile
     bool grow_table;   // talk scenarios: the talker's entity table grows while its conversation is open
     int serial_skew;   // a joiner: its entity serial counter this far ahead at every session start (a long-run copy)
+    bool late_stock;     // every copy: the quartermaster stock of a late campaign added at each session start (--late-stock)
+    char go_to[64];      // transition: the world map location to enter, by part of its map's name (--goto bunker04)
     bool empty_stock;  // a joiner: the quartermasters' stock list emptied at every session start
     bool no_serial_sync;  // mutation, host: the entity serial is not sent at session start (0.10.5)
     bool resync_in_shop;  // host, trades: a re-sync asked for 3 s into its own shop (it must wait for the close)
@@ -1749,6 +1751,7 @@ void __fastcall ClientRecvHook(void* self, void* /*edx*/, const uint8_t* msg, in
         }
         g_world_closing = false;
         if (g_coop_join && g_test.enabled && g_test.empty_stock) EmptyStockForTest();  // shop_sync.inc
+        if (g_test.enabled && g_test.late_stock) LateStockForTest();  // shop_sync.inc
         LogStockSummary("at the session start");
         if (g_coop_join && g_test.enabled && g_test.serial_skew) {
             *reinterpret_cast<uint32_t*>(0x8be148) += g_test.serial_skew;  // kEntitySerial (private_sync.inc)
@@ -1871,8 +1874,25 @@ LONG CALLBACK CrashLogger(EXCEPTION_POINTERS* ep) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+// A text that doesn't fit its buffer (sprintf_s and the like): the C runtime ends the process without a word unless told
+// otherwise (issue 3: 0xc0000409, nothing in the log). The mod has its own runtime (/MT), so this covers its calls only:
+// logged with where it was, and the call returns an error.
+void InvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned, uintptr_t) {
+    static volatile LONG logged = 0;
+    if (InterlockedIncrement(&logged) > 20) return;
+    HMODULE me = nullptr;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCSTR>(&InvalidParameter), &me);
+    void* at[8] = {};
+    CaptureStackBackTrace(1, 8, at, nullptr);
+    uintptr_t b = reinterpret_cast<uintptr_t>(me);
+    auto off = [&](int i) { return static_cast<unsigned>(reinterpret_cast<uintptr_t>(at[i]) - b); };
+    Log("BUG: a text did not fit its buffer; netlog.dll+%x %x %x %x %x %x", off(0), off(1), off(2), off(3), off(4), off(5));
+}
+
 void Init() {
     InitializeCriticalSection(&g_lock);
+    _set_invalid_parameter_handler(InvalidParameter);
     g_start = GetTickCount();
     g_log = _fsopen("netlog.txt", "w", _SH_DENYNO);  // readable while the game runs
     Log("netlog loaded");
@@ -2023,6 +2043,8 @@ void Init() {
         g_test.inv_chaos = GetPrivateProfileIntA("test", "inv_chaos", 0, ".\\ftcoop.ini") != 0;
         g_test.grow_table = GetPrivateProfileIntA("test", "grow_table", 0, ".\\ftcoop.ini") != 0;
         g_test.serial_skew = GetPrivateProfileIntA("test", "serial_skew", 0, ".\\ftcoop.ini");
+        g_test.late_stock = GetPrivateProfileIntA("test", "late_stock", 0, ".\\ftcoop.ini") != 0;
+        GetPrivateProfileStringA("test", "goto", "", g_test.go_to, sizeof(g_test.go_to), ".\\ftcoop.ini");
         g_test.empty_stock = GetPrivateProfileIntA("test", "empty_stock", 0, ".\\ftcoop.ini") != 0;
         g_test.no_serial_sync = GetPrivateProfileIntA("test", "no_serial_sync", 0, ".\\ftcoop.ini") != 0;
         g_test.resync_in_shop = GetPrivateProfileIntA("test", "resync_in_shop", 0, ".\\ftcoop.ini") != 0;

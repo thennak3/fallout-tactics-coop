@@ -40,6 +40,8 @@ SUITE = [
     ("trade_join (bunker: both move, the joiner barters, its game goes to the host)", ["trade_join"], "PASS"),
     ("trade2_host (two visits: the host trades, then the joiner trades and sells; the stock lists stay the same)",
      ["trade2_host", "--timeout", "360"], "PASS"),
+    ("trade_host with a late campaign's quartermaster stock, every kind of item there is (issue 3)",
+     ["trade_host", "--late-stock", "350"], "PASS"),
     ("trade_host with the old held shop (--shop-pause)", ["trade_host", "--shop-pause"], "PASS"),
     ("savemenu (bunker: the host sits in the game menu and its save screen, then quick-saves; the joiner keeps playing)",
      ["savemenu", "--save", "user/save/bunker.sav", "--timeout", "120"], "PASS"),

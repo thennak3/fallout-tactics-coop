@@ -34,6 +34,8 @@ TWINS = {
     "no_drop_before_fix": "needless_repair",  # a second joiner's old report reloads after the correction mended it
     "no_serial_sync": "apart_after_load",     # copies apart from the first frame of every session
     "no_stock_sync": "apart_after_load",      # a joiner's own (empty) stock after a session's start: her night
+    "small_stock_text": "stock_not_sent",     # issue 3: a late campaign's stock list ended the host's game
+    "one_byte_stock_count": "stock_not_taken",  # more than 255 records counted in one byte
     "no_stock_check": "shop_stock_apart",     # a stock apart mid-session is never mended until the next session
     "no_resync_gate": "saved_during_shop",    # a re-sync's save in the middle of a shop
     "no_abandoned_close": "stuck",            # a shopper that left: its shop open everywhere, a reload waits for it

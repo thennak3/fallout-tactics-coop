@@ -1184,10 +1184,11 @@ void BotWorldMapStartMission(uint8_t* campaign_window) {
     uint8_t* begin = *reinterpret_cast<uint8_t**>(campaign + 0x1cd);
     uint8_t* end = *reinterpret_cast<uint8_t**>(campaign + 0x1d1);
     for (uint8_t* loc = begin; loc && loc < end; loc += 0x2f) {
-        if (*reinterpret_cast<int*>(loc + 0x24) == 0) continue;
+        if (!g_test.go_to[0] && *reinterpret_cast<int*>(loc + 0x24) == 0) continue;
         char map[128] = "";
         const wchar_t* w = *reinterpret_cast<wchar_t**>(loc + 0x20);
         if (w) WideCharToMultiByte(CP_ACP, 0, w, -1, map, sizeof(map), nullptr, nullptr);
+        if (g_test.go_to[0] && !strstr(map, g_test.go_to)) continue;  // --goto: this one, even if not available yet
         int mode = 3;
         void** id = reinterpret_cast<void**>(loc + 0x1c);
         if (!reinterpret_cast<char(__thiscall*)(void*, void**)>(kMissionDone)(campaign, id)) {

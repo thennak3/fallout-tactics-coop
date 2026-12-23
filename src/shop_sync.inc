@@ -135,6 +135,27 @@ void EmptyStockForTest() {
     Log("bot: the quartermaster stock emptied here (test)");
 }
 
+// Test harness: the stock of a campaign far along, as if it had come with the save: the runner writes the entries
+// ("name<TAB>count" lines, --late-stock) next to BOS.exe, and every copy adds them the way a trigger does (0x6a6550).
+void LateStockForTest() {
+    uint8_t* campaign = *reinterpret_cast<uint8_t**>(0x8bdd2c);
+    FILE* f = campaign ? _fsopen("ftcoop_late_stock.txt", "r", _SH_DENYNO) : nullptr;
+    if (!f) return;
+    char line[300];
+    int n = 0;
+    while (fgets(line, sizeof(line), f)) {
+        char* tab = strchr(line, '\t');
+        if (!tab) continue;
+        *tab = 0;
+        void* name = nullptr;
+        reinterpret_cast<void(__thiscall*)(void**, const char*, int)>(0x6c8bf0)(&name, line, 0x7fffffff);
+        reinterpret_cast<void(__thiscall*)(void*, void**, int)>(0x6a6550)(campaign, &name, atoi(tab + 1));
+        n++;
+    }
+    fclose(f);
+    Log("bot: a late campaign's quartermaster stock: %d entries added (test)", n);
+}
+
 void LogCampaignStock(const char* when) {  // test mode: the campaign's stock list, templates and counts
     if (!g_test.enabled) return;
     uint8_t* campaign = *reinterpret_cast<uint8_t**>(0x8bdd2c);

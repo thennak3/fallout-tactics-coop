@@ -66,7 +66,12 @@
 // no_resync_gate, no_abandoned_close (found by this fuzzer: a shopper that left kept the shop open everywhere),
 // no_host_filter (the host passes every talk), no_lock_clear (0.10.3: locks kept across a session start),
 // no_solo_release (0.10.5: a host on its own stays held after its conversation), no_abandoned_talk (found by this
-// fuzzer: a talker that left kept the NPC locked and everyone waiting).
+// fuzzer: a talker that left kept the NPC locked and everyone waiting), small_stock_text (issue 3, up to 0.12.0: the
+// stock's text had to fit 5100 bytes, a late campaign's ended the host's game), one_byte_stock_count (the records' count
+// kept in one byte: more than 255 of them never add up).
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -82,6 +87,24 @@
 
 namespace coopfuzz {
 namespace {
+
+// The mod's own packing (private_sync.inc: LZNT1 through ntdll)
+uint32_t Pack(const uint8_t* src, uint32_t n, uint8_t* dst, uint32_t cap) {
+    typedef LONG(NTAPI* CompressFn)(USHORT, PUCHAR, ULONG, PUCHAR, ULONG, ULONG, PULONG, PVOID);
+    typedef LONG(NTAPI* WorkSpaceFn)(USHORT, PULONG, PULONG);
+    static HMODULE nt = GetModuleHandleA("ntdll.dll");
+    static CompressFn comp = reinterpret_cast<CompressFn>(GetProcAddress(nt, "RtlCompressBuffer"));
+    ULONG a = 0, b = 0, out = 0;
+    reinterpret_cast<WorkSpaceFn>(GetProcAddress(nt, "RtlGetCompressionWorkSpaceSize"))(2, &a, &b);
+    std::string work(a, 0);
+    return comp(2, const_cast<PUCHAR>(src), n, dst, cap, 4096, &out, &work[0]) == 0 ? out : 0;
+}
+uint32_t Unpack(const uint8_t* src, uint32_t n, uint8_t* dst, uint32_t cap) {
+    typedef LONG(NTAPI* DecompressFn)(USHORT, PUCHAR, ULONG, PUCHAR, ULONG, PULONG);
+    static DecompressFn dec = reinterpret_cast<DecompressFn>(GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlDecompressBuffer"));
+    ULONG out = 0;
+    return dec(2, dst, cap, const_cast<PUCHAR>(src), n, &out) == 0 ? out : 0;
+}
 
 const uint32_t kFrameMs = 70;   // 14 frames a second, as the owner's copies ran
 const int kSlots = 96;
@@ -106,7 +129,7 @@ struct Cmd {
     int origin = 0;
     uint32_t id = 0;
     uint32_t value = 0;
-    uint8_t payload[session::kStockChunk] = {};
+    uint8_t payload[session::kStockRecord] = {};
     int inv[kKinds] = {};
     int stock[kKinds] = {};
     std::vector<uint16_t> seqs;   // a deal: every slot's sequence number and next free slot, and the free list's head
@@ -185,9 +208,15 @@ struct World {
         for (int k = 0; k < kKinds; k++) h = Fnv(h, stock[k]);
         return h;
     }
-    int StockText(char* out, int cap) const {
+    // `late` more kinds, with names as long as the game's: what a campaign has gathered by then (the game has 349)
+    int StockText(char* out, int cap, int late) const {
+        static const char* const kFolders[] = {"weapons/Pistols", "weapons/Rifles", "items/ammo", "items/enhancers", "weapons/Explosives"};
         int n = 0;
-        for (int k = 0; k < kKinds; k++) n += snprintf(out + n, cap - n, "item%d\t%d\n", k, stock[k]);
+        char name[96];
+        for (int k = 0; k < kKinds + late; k++) {
+            snprintf(name, sizeof(name), "entities/%s/item%08x%d.ent", kFolders[k % 5], k * 2654435761u, k);
+            if (!session::AddStockLine(out, cap, &n, name, k < kKinds ? stock[k] : k * 7919 % 1000)) return -1;
+        }
         return n;
     }
 };
@@ -302,6 +331,7 @@ public:
         if (!s.profile.empty()) linkProfile(s.profile, link_);
         judge_.skip_shop = !bugs.count("no_shop_skip");
         judge_.drop_before_fix = !bugs.count("no_drop_before_fix");
+        late_kinds_ = static_cast<int>((static_cast<uint32_t>(s.seed) * 2654435761u >> 16) % 361);
         copies_.resize(n_);
         for (int m = 0; m < n_; m++) {
             copies_[m].w.Reset();
@@ -713,7 +743,7 @@ private:
             c.shop_made.clear();
             c.held_cmds.clear();
             c.held = false;
-            c.stock_in = session::StockAssembler();
+            c.stock_in.got = 0;
             c.frames.clear();
             c.worlds.clear();
         }
@@ -980,13 +1010,20 @@ private:
                 }
                 break;
             case CStock:
-                if (cp.stock_in.Feed(c.a, c.b, c.payload)) {
+            {
+                bool whole = cp.stock_in.Feed(c.payload, Unpack);
+                if (c.c && (!whole || stock_sent_ != cp.stock_in.text))  // c.c: the last record
+                    Violate("stock_not_taken", "copy " + std::to_string(m) + " did not get the host's stock list (" +
+                                                   std::to_string(kKinds + late_kinds_) + " kinds, " +
+                                                   std::to_string(stock_sent_.size()) + " bytes)");
+                if (whole) {
                     int k = 0;
                     session::ForEachStockLine(cp.stock_in.text, [&](const char*, int count) {
                         if (k < kKinds) w.stock[k++] = count;
                     });
                 }
                 break;
+            }
         }
     }
 
@@ -1063,16 +1100,27 @@ private:
         bool gone;  // r[21] = kTalkerGone
     };
 
+    int late_kinds_ = 0;       // what else the quartermaster has by now, besides the kinds the shops here trade
+    std::string stock_sent_;  // the last list the host sent
+
     // SendStock: the host's list in records, acting at one frame on every copy (at a session's start, and on a drift of
     // the stock alone: Action::Restock)
     void SendStock(int at_frame) {
-        char text[session::kStockMaxText + 1];
-        int n = copies_[0].w.StockText(text, sizeof(text));
-        int chunks = session::StockChunks(n);
+        static char text[session::kStockMaxText + 1];
+        static uint8_t wire[session::kStockMaxWire];
+        int n = copies_[0].w.StockText(text, bugs_.count("small_stock_text") ? 5101 : static_cast<int>(sizeof(text)), late_kinds_);
+        int chunks = n < 0 ? 0 : session::PackStock(text, n, wire, Pack);
+        if (!chunks) {
+            Violate("stock_not_sent", "the host's stock list has no room (" + std::to_string(kKinds + late_kinds_) + " kinds)");
+            return;
+        }
+        stock_sent_.assign(text, n);
+        counters_["stock_records_over_255"] += chunks > 255;
         for (int i = 0; i < chunks; i++) {
             Cmd c;
-            c.type = CStock, c.a = i, c.b = chunks;
-            session::StockChunk(text, n, i, c.payload);
+            c.type = CStock, c.c = i == chunks - 1;
+            session::StockRecord(wire, i, chunks, c.payload);
+            if (bugs_.count("one_byte_stock_count")) c.payload[2] = 0;
             c.id = ++next_id_;
             schedule_[at_frame].push_back(c);
         }
@@ -1970,7 +2018,7 @@ private:
 const char* kBugs[] = {"no_shop_skip", "no_drop_before_fix", "no_serial_sync", "no_stock_sync", "no_resync_gate", "no_abandoned_close",
                        "probe_late_report", "probe_race", "probe_undetected",
                        "no_host_filter", "no_lock_clear", "no_solo_release", "no_abandoned_talk", "no_stock_check", "save_alone", "no_abandoned_save", "no_early_save_done", "no_cancel_mark", "one_cancel_slot", "no_gone_saver_at_hold",
-                       "no_level_race", "no_level_clear", "no_headless_recruit", "joiner_travels", "joiner_rolls", "no_abandoned_level", "no_recruit_drop_on_load", "any_done_closes_recruit", "no_rejoin_as_leave", "no_forget_gone"};
+                       "no_level_race", "no_level_clear", "no_headless_recruit", "joiner_travels", "joiner_rolls", "no_abandoned_level", "no_recruit_drop_on_load", "any_done_closes_recruit", "no_rejoin_as_leave", "no_forget_gone", "small_stock_text", "one_byte_stock_count"};
 
 std::unique_ptr<ITarget> makeFt(const Scenario& s, std::string* err) {
     std::set<std::string> bugs;
@@ -1990,7 +2038,7 @@ const TargetRegistrar kRegisterFt(TargetInfo{
     "ftcoop", "Fallout Tactics co-op on a fake world: lockstep, shops, drift checks, corrections, reloads, forced desyncs",
     {"no_shop_skip", "no_drop_before_fix", "no_serial_sync", "no_stock_sync", "no_resync_gate", "no_abandoned_close", "probe_late_report", "probe_race", "probe_undetected", "no_host_filter",
      "no_lock_clear", "no_solo_release", "no_abandoned_talk", "no_stock_check", "save_alone", "no_abandoned_save", "no_early_save_done", "no_cancel_mark", "one_cancel_slot", "no_gone_saver_at_hold",
-     "no_level_race", "no_level_clear", "no_headless_recruit", "joiner_travels", "joiner_rolls", "no_abandoned_level", "no_recruit_drop_on_load", "any_done_closes_recruit", "no_rejoin_as_leave", "no_forget_gone"}, makeFt});
+     "no_level_race", "no_level_clear", "no_headless_recruit", "joiner_travels", "joiner_rolls", "no_abandoned_level", "no_recruit_drop_on_load", "any_done_closes_recruit", "no_rejoin_as_leave", "no_forget_gone", "small_stock_text", "one_byte_stock_count"}, makeFt});
 
 }  // namespace
 }  // namespace coopfuzz
